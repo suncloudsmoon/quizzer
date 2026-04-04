@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quizzer"
+version = "0.1.0"
+description = "A Duolingo-style quiz system that generates interactive courses from PDFs"
+requires-python = ">=3.14"
+dependencies = [
+    "pydantic",
+    "llama-index-core",
+    "llama-index-llms-openai-like",
+    "PyMuPDF",
+    "tqdm",
+    "platformdirs",
+]
+
+[project.scripts]
+quizzer = "quizzer.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

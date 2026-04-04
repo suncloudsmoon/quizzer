@@ -1,0 +1,72 @@
+# Quizzer
+
+A Duolingo-style quiz system that generates interactive courses from PDFs and serves them with spaced repetition, adaptive difficulty, and gamification.
+
+Built on the five pillars of the Duolingo Method: learn by doing, personalized learning, focus on what matters, stay motivated, feel the delight.
+
+## Features
+
+- **PDF to course** -- Drop in any PDF and generate a full course with 7 question types (true/false, multiple choice, matching, sorting, fill-in-the-blank, ordering, free recall)
+- **Spaced repetition** -- SM-2 algorithm schedules reviews so you see material right before you'd forget it
+- **Adaptive difficulty** -- Tracks your ability and picks questions in your zone of proximal development
+- **Scaffolded learning** -- Questions progress from receptive (true/false) to productive (free recall) within each session
+- **Gamification** -- XP, streaks, levels, and LLM-generated effort-based praise
+- **Review mode** -- Interleaves due questions across completed lessons, with mistakes weighted 2x
+- **Any LLM backend** -- Works with any OpenAI-compatible API endpoint
+
+## Requirements
+
+- Python 3.14+
+- An OpenAI-compatible LLM endpoint (local or remote)
+
+## Installation
+
+```bash
+pip install .
+```
+
+## Quick start
+
+```bash
+quizzer
+```
+
+On first launch you'll be prompted to configure your LLM endpoint (base URL, API key, model name). Then use the in-app commands:
+
+| Command     | Description                                        |
+|-------------|----------------------------------------------------|
+| `/create`   | Generate a course from a PDF                       |
+| `/study`    | Study an existing course (in-progress shown first) |
+| `/settings` | View or change LLM settings                        |
+| `/help`     | List available commands                             |
+
+## How it works
+
+1. **Course generation** (`/create`): Renders each PDF page as an image, sends it to a vision-capable LLM to triage and summarize content, then generates questions with calibrated difficulty. The result is a read-only `course.json`.
+
+2. **Study sessions** (`/study`): Builds a session from due questions, filtered by adaptive difficulty and scaffolded from easy/receptive to hard/productive. After each answer you rate your confidence; the system updates your spaced repetition schedule and ability estimate accordingly.
+
+3. **Mistake resurfacing**: Incorrect answers resurface at the end of the session for a second attempt.
+
+4. **Lesson progression**: Lessons unlock linearly. Achieving 70%+ accuracy completes a lesson and unlocks the next.
+
+5. **Review**: Once multiple lessons are complete, review mode interleaves due questions across all of them.
+
+## Project structure
+
+```
+src/quizzer/
+  app.py              CLI entry point, config, LLM setup
+  quiz_creator.py     PDF -> course JSON (offline, run once per document)
+  quiz_handler.py     Serves questions at runtime
+  learner_state.py    Per-learner runtime state (single JSON file)
+  paths.py            Platform-specific paths via platformdirs
+```
+
+## Dependencies
+
+- [Pydantic](https://docs.pydantic.dev/) -- data models
+- [LlamaIndex](https://www.llamaindex.ai/) -- LLM interface and structured output
+- [PyMuPDF](https://pymupdf.readthedocs.io/) -- PDF page rendering
+- [platformdirs](https://github.com/platformdirs/platformdirs) -- platform-specific config/data directories
+- [tqdm](https://github.com/tqdm/tqdm) -- progress bars during course generation
