@@ -7,6 +7,7 @@ name = "quizzer"
 version = "0.1.0"
 description = "A Duolingo-style quiz system that generates interactive courses from PDFs"
 requires-python = ">=3.14"
+license = "MIT"
 dependencies = [
     "pydantic",
     "llama-index-core",
