@@ -1,4 +1,6 @@
 import base64
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from enum import Enum
 from pathlib import Path
 from textwrap import dedent
@@ -316,107 +318,213 @@ V = TypeVar("V", bound=BaseModel)
 
 class QuizCreator:
 
-    def __init__(self, courses_dir: Path):
+    def __init__(self, courses_dir: Path, batch_size: int = 4):
         self.courses_dir = courses_dir
+        self.batch_size = batch_size
+
+        self._role = (
+            "You are an expert educational content designer who creates "
+            "quiz questions for a Duolingo-style learning app. You specialize "
+            "in questions that teach through active recall and spaced repetition."
+        )
 
         self.true_false_prompt = dedent(
             """\
-            Generate {} true/false statement(s) from the page(s). For each:
-            - Context is a teaching nugget - one key fact the learner needs to evaluate the statement
-            - It must be self-contained - no "according to the text" or references to the source
-            - Write a clear declarative statement (not a question)
-            - Half should be TRUE, half FALSE
-            - FALSE statements should contain a common misconception, not an absurd claim
-            - Include a 1-sentence explanation of why it's true or false
-            - Provide a short hint that nudges without giving it away
+            {role}
+
+            ## Task
+            Create exactly {{}} true/false statement(s) from the attached page image(s). \
+            Return them using the provided structured output format.
+
+            ## Requirements
+            1. Write a **context** for each statement: a single self-contained teaching nugget \
+            (one key fact the learner needs). Never reference "the text", "the page", or "the author".
+            2. Write a clear **declarative statement** — not a question.
+            3. Balance truth values: approximately half TRUE, half FALSE.
+            4. FALSE statements must contain a **plausible misconception**, not an absurd claim.
+            5. Write a 1-sentence **explanation** of why it is true or false.
+            6. Write a **hint** that nudges toward the answer without revealing it.
+
+            ## Example
+            - Context: "Photosynthesis converts light energy into chemical energy stored in glucose."
+            - Statement: "Photosynthesis produces oxygen as a byproduct." → TRUE
+            - Statement: "Photosynthesis occurs primarily in the cell's mitochondria." → FALSE (common misconception — it occurs in chloroplasts)
             """
-        )
+        ).format(role=self._role)
+
         self.matching_pairs_prompt = dedent(
             """\
-            Generate {} matching exercise(s) from the page(s). Create 4-5 pairs where:
-            - Context is a teaching nugget - one key fact the learner needs to understand the pairs
-            - It must be self-contained - no "according to the text" or references to the source
-            - Left column: key terms, concepts, or names from the material.
-            - Right column: their definitions, descriptions, or roles.
-            - Each pair must be unambiguous (only one correct match)
-            - Pairs should test understanding, not just vocabulary lookup
+            {role}
+
+            ## Task
+            Create exactly {{}} matching exercise(s) from the attached page image(s). \
+            Return them using the provided structured output format.
+
+            ## Requirements
+            1. Write a **context**: a self-contained teaching nugget. No references to source material.
+            2. Create **4-5 pairs** per exercise:
+               - Left column: key terms, concepts, or names
+               - Right column: definitions, descriptions, or roles
+            3. Each pair must be **unambiguous** — only one correct match is possible.
+            4. Pairs should test **conceptual understanding**, not surface-level vocabulary lookup.
+            5. Distractibility: the right-column items should be similar enough that guessing is hard.
             """
-        )
+        ).format(role=self._role)
+
         self.multiple_choice_prompt = dedent(
             """\
-            Generate {} multiple-choice question(s) from the page(s). For each:
-            - Context is a teaching nugget - one key fact the learner needs to answer the question
-            - Question must be self-contained - no "according to the text" or references to the source
-            - Provide exactly 2 distractors targeting specific misconceptions
-            - Include a hint that nudges without giving it away
-            - Vary difficulty from 0.2 (recall) to 0.8 (apply to a new scenario)
-            - Each question should teach a DIFFERENT concept - no overlapping contexts
+            {role}
+
+            ## Task
+            Create exactly {{}} multiple-choice question(s) from the attached page image(s). \
+            Return them using the provided structured output format.
+
+            ## Requirements
+            1. Write a **context**: a self-contained teaching nugget. No references to source material.
+            2. Write a clear, specific **question** about one concept.
+            3. Provide exactly **2-3 distractors**, each targeting a specific misconception.
+            4. Write a **hint** that nudges without revealing the answer.
+            5. Vary **difficulty** across questions: 0.2 (recall a fact) → 0.5 (understand a relationship) → 0.8 (apply to a new scenario).
+            6. Each question must cover a **different concept** — no overlapping topics.
+
+            ## Distractor quality
+            GOOD distractors represent beliefs a learner might actually hold:
+            - Correct: "Review intervals grow longer over time"
+            - Good distractor: "Review intervals stay the same length" (confuses fixed vs. expanding schedule)
+            - Bad distractor: "Reviews should only happen on weekends" (nobody would think this)
             """
-        )
+        ).format(role=self._role)
+
         self.sorting_prompt = dedent(
             """\
-            Generate {} sorting/categorization question(s) from the page(s). Requirements:
-            - Context is a teaching nugget - one key fact the learner needs to sort the items
-            - Identify 2-3 distinct categories or groupings from the material
-            - Assign 2-3 items to each category (6-9 items total)
-            - Items should be plausible in multiple categories so sorting requires understanding
-            - Include an explanation of why each item belongs where it does
+            {role}
+
+            ## Task
+            Create exactly {{}} sorting/categorization question(s) from the attached page image(s). \
+            Return them using the provided structured output format.
+
+            ## Requirements
+            1. Write a **context**: a self-contained teaching nugget. No references to source material.
+            2. Identify **2-3 distinct categories** from the material.
+            3. Assign **2-3 items per category** (6-9 items total).
+            4. Items should be **plausible in multiple categories** so the learner must reason, not guess by surface similarity.
+            5. Write an **explanation** of why each item belongs in its category.
+            6. Write a clear **instruction** telling the learner what to sort and by what criteria.
             """
-        )
+        ).format(role=self._role)
+
         self.fill_in_blank_prompt = dedent(
             """\
-            Generate {} fill-in-the-blank question(s) from the page(s). For each:
-            - Context is a teaching nugget - one key fact the learner needs to fill in the blank
-            - Question must be self-contained - no "according to the text" or references to the source
-            - Write a sentence that captures a key fact, with exactly ONE important word replaced by '___'
-            - Provide 1-2 alternative acceptable answers (synonyms)
-            - Provide a short hint that nudges without giving it away
-            - Each question should teach a DIFFERENT concept - no overlapping contexts
+            {role}
+
+            ## Task
+            Create exactly {{}} fill-in-the-blank question(s) from the attached page image(s). \
+            Return them using the provided structured output format.
+
+            ## Requirements
+            1. Write a **context**: a self-contained teaching nugget. No references to source material.
+            2. Write a sentence capturing a key fact, with exactly **one important word** replaced by '___'.
+            3. The blank should target a **core concept**, not a trivial word (articles, prepositions).
+            4. Provide **1-2 alternative acceptable answers** (synonyms, common abbreviations).
+            5. Write a **hint** that nudges without revealing the answer.
+            6. Each question must cover a **different concept**.
+
+            ## Example
+            - Context: "The mitochondria is responsible for producing ATP through cellular respiration."
+            - Sentence: "The ___ is often called the powerhouse of the cell."
+            - Correct answer: "mitochondria" | Alternatives: ["mitochondrion"]
             """
-        )
+        ).format(role=self._role)
+
         self.ordering_prompt = dedent(
             """\
-            Generate {} ordering/sequencing question(s) from the page(s). For each:
-            - Context is a teaching nugget - one key fact the learner needs to understand the sequence
-            - Question must be self-contained - no "according to the text" or references to the source
-            - Identify a process, timeline, hierarchy, or logical sequence in the material
-            - List 3-5 items in the CORRECT order
-            - Write a brief explanation of why this order matters
-            - The instruction should clearly state what to order by (chronologically, by importance, by step, etc.)
+            {role}
+
+            ## Task
+            Create exactly {{}} ordering/sequencing question(s) from the attached page image(s). \
+            Return them using the provided structured output format.
+
+            ## Requirements
+            1. Write a **context**: a self-contained teaching nugget. No references to source material.
+            2. Identify a **process, timeline, hierarchy, or logical sequence** in the material.
+            3. List **3-5 items** in their correct order.
+            4. Write a clear **instruction** specifying what to order by (chronologically, by step, by importance, etc.).
+            5. Write an **explanation** of why this order matters.
+            6. The ordering should be **unambiguous** — there must be one clearly correct sequence.
             """
-        )
+        ).format(role=self._role)
+
         self.free_recall_prompt = dedent(
             """\
-            Generate {} free recall question(s) from the page(s). For each:
-            - Context is a teaching nugget - one key fact the learner needs to attempt an answer
-            - Question must be self-contained - no "according to the text" or references to the source
-            - Ask a question that requires understanding, not just memorization
-            - Provide an ideal 1-2 sentence answer
-            - List 2-4 key concepts/terms that a correct answer MUST reference
-            - Prefer "explain why" or "how does X relate to Y" over "name the..."
+            {role}
+
+            ## Task
+            Create exactly {{}} free recall question(s) from the attached page image(s). \
+            Return them using the provided structured output format.
+
+            ## Requirements
+            1. Write a **context**: a self-contained teaching nugget. No references to source material.
+            2. Ask a question requiring **understanding and synthesis**, not rote memorization.
+            3. Prefer "explain why...", "how does X relate to Y...", or "what would happen if..." over "name the..." or "list the...".
+            4. Provide an **ideal answer** (1-2 sentences).
+            5. List **2-4 key concepts** that a correct answer must reference.
+
+            ## Example
+            - Question: "Why does spaced repetition improve long-term retention compared to massed practice?"
+            - Ideal answer: "Spaced repetition forces retrieval at increasing intervals, strengthening memory traces each time. Massed practice feels effective but produces shallow encoding that fades quickly."
+            - Key concepts: ["retrieval", "intervals", "memory traces"]
             """
-        )
+        ).format(role=self._role)
 
         self.triage_prompt = dedent(
             """\
-            Look at the page(s) and determine:
-            1. What type of page is it? (educational content, diagram, sparse text, \
-            or skip - cover pages, table of contents, references, bibliography, \
-            blank pages, copyright notices, author bios, acknowledgments)
-            2. What question types best fit the content? (definitions -> true_false \
-            + fill_blank, comparisons -> matching, processes -> ordering, \
-            categories -> sorting, deep concepts -> free_recall + multiple_choice)
-            3. How many of each type? (sparse=1 total, diagram=1-2, mixed=2-3, content=3-5)
-            4. Does this page continue a topic from the previous page?
+            You are an expert educational content analyst. Analyze the attached page image \
+            and classify it for quiz generation. Return your classification using the provided \
+            structured output format.
+
+            ## Step 1 — Page type
+            Classify the page as exactly one of:
+            - **content**: Dense educational text with teachable concepts
+            - **mixed**: Combination of text and diagrams/tables
+            - **diagram_only**: Dominated by a figure, chart, or image with minimal text
+            - **sparse**: Some educational text but not enough for multiple questions
+            - **skip**: No educational value — cover pages, table of contents, references, \
+            bibliography, blank pages, copyright notices, author bios, acknowledgments, appendix headers
+
+            If you classify as "skip", briefly state why (e.g., "table of contents").
+
+            ## Step 2 — Question type recommendations
+            Based on the content, recommend which question types to generate:
+            - Definitions or key facts → true_false, fill_blank
+            - Comparisons or paired concepts → matching
+            - Processes or sequences → ordering
+            - Categories or groupings → sorting
+            - Deep concepts or relationships → free_recall, multiple_choice
+
+            ## Step 3 — Question counts
+            Scale the number of questions to page density:
+            - sparse → 1 question total
+            - diagram_only → 1-2 questions
+            - mixed → 2-3 questions
+            - content → 3-5 questions
+
+            ## Step 4 — Continuation
+            Does this page continue a topic from the previous page? \
+            (e.g., a paragraph or section that spans across pages)
             """
         )
 
         self.summary_prompt = dedent(
             """\
-            Summarize the page(s) in 2-3 sentences. Focus on:
-            - The key concepts and their relationships
-            - Any definitions, processes, or frameworks introduced
-            - What a learner should take away from this page
+            You are an expert educational content summarizer. Summarize the attached page \
+            image(s) in exactly 2-3 sentences for a learner who has not seen the source material.
+
+            Focus on:
+            1. The **key concepts** and how they relate to each other
+            2. Any **definitions, processes, or frameworks** introduced
+            3. The **main takeaway** a learner should remember
+
+            Write in plain language. Do not reference "the page", "the text", or "the author".
             """
         )
     
@@ -483,17 +591,30 @@ class QuizCreator:
         output_cls: type[T],
         page1: bytes,
         page2: bytes | None = None,
+        max_retries: int = 2,
     ) -> T | None:
-        messages = [
-            ChatMessage(
-                role="user", blocks=[TextBlock(text=prompt), ImageBlock(url=self.page_bytes_to_b64(page1))]
-            )
+        user_blocks: list[TextBlock | ImageBlock] = [
+            TextBlock(text="Analyze the attached page image(s)."),
+            ImageBlock(url=self.page_bytes_to_b64(page1)),
         ]
         if page2:
-            messages[0].blocks.append(ImageBlock(url=self.page_bytes_to_b64(page2)))
+            user_blocks.append(ImageBlock(url=self.page_bytes_to_b64(page2)))
+        messages = [
+            ChatMessage(role="system", blocks=[TextBlock(text=prompt)]),
+            ChatMessage(role="user", blocks=user_blocks),
+        ]
 
-        response = Settings.llm.as_structured_llm(output_cls).chat(messages=messages)
-        return response.raw
+        structured_llm = Settings.llm.as_structured_llm(output_cls)
+        last_err = None
+        for attempt in range(max_retries + 1):
+            try:
+                response = structured_llm.chat(messages=messages)
+                return response.raw
+            except ValueError as e:
+                last_err = e
+                if attempt < max_retries:
+                    print(f"  Retry {attempt + 1}/{max_retries} ({e})")
+        raise last_err
 
     def create_questions(
         self, prompt: str, question_type: type[V], page1: bytes, page2: bytes | None
@@ -512,22 +633,11 @@ class QuizCreator:
             page2=page2,
         ).questions
 
-    def create_course_for_pdf(self, pdf_path: Path) -> Path:
-        course = Course(id=str(uuid7()), lessons=[])
-        self.my_course_dir = self.courses_dir / course.id
-        self.my_course_dir.mkdir(exist_ok=True)
-
-        doc = fitz.open(pdf_path)
-
-        full_analysis = []
-        for page_num, page in tqdm(enumerate(doc, start=1)):
-            page = page.get_pixmap().tobytes()
-            analysis = self.prompt_structure_llm(
-                prompt=self.triage_prompt, output_cls=PageAnalysis, page1=page
-            )
-            full_analysis.append((page_num, page, analysis))
-
-        grouped_pages: list[GroupInfo] = []
+    def _group_pages(
+        self, full_analysis: list[tuple[int, bytes, PageAnalysis]]
+    ) -> list[GroupInfo]:
+        """Group analyzed pages, merging continuations into a single unit."""
+        grouped: list[GroupInfo] = []
         i = 0
         while i < len(full_analysis):
             page_num, page, analysis = full_analysis[i]
@@ -536,14 +646,13 @@ class QuizCreator:
                 i += 1
                 continue
 
-            # Check if the next page continues from this one
             if (
                 i + 1 < len(full_analysis)
                 and full_analysis[i + 1][2].continues_from_previous
                 and full_analysis[i + 1][2].page_type != "skip"
             ):
                 next_page_num, next_page, next_analysis = full_analysis[i + 1]
-                grouped_pages.append(
+                grouped.append(
                     GroupInfo(
                         page_nums=[page_num, next_page_num],
                         pages=[page, next_page],
@@ -552,7 +661,7 @@ class QuizCreator:
                 )
                 i += 2
             else:
-                grouped_pages.append(
+                grouped.append(
                     GroupInfo(
                         page_nums=[page_num],
                         pages=[page],
@@ -560,70 +669,122 @@ class QuizCreator:
                     )
                 )
                 i += 1
+        return grouped
 
-        for group_info in tqdm(grouped_pages):
-            question_types_class = {
-                "true_false": (TrueFalseQuestion, self.true_false_prompt),
-                "matching": (MatchingQuestion, self.matching_pairs_prompt),
-                "multiple_choice": (
-                    MultipleChoiceQuestion,
-                    self.multiple_choice_prompt,
-                ),
-                "fill_blank": (FillInBlankQuestion, self.fill_in_blank_prompt),
-                "ordering": (OrderingQuestion, self.ordering_prompt),
-                "sorting": (SortingQuestion, self.sorting_prompt),
-                "free_recall": (FreeRecallQuestion, self.free_recall_prompt),
+    def create_course_for_pdf(self, pdf_path: Path) -> Path:
+        course = Course(id=str(uuid7()), lessons=[])
+        self.my_course_dir = self.courses_dir / course.id
+        self.my_course_dir.mkdir(exist_ok=True)
+
+        doc = fitz.open(pdf_path)
+
+        # Render all pages upfront so pixel data is ready for the pool
+        pages = [
+            (page_num, page.get_pixmap().tobytes())
+            for page_num, page in enumerate(doc, start=1)
+        ]
+
+        # ── Phase 1: Batch triage ────────────────────────────────────────
+        full_analysis: list[tuple[int, bytes, PageAnalysis] | None] = [None] * len(pages)
+        with ThreadPoolExecutor(max_workers=self.batch_size) as pool:
+            futures = {
+                pool.submit(
+                    self.prompt_structure_llm,
+                    self.triage_prompt, PageAnalysis, page_bytes,
+                ): idx
+                for idx, (_page_num, page_bytes) in enumerate(pages)
             }
+            for future in tqdm(
+                as_completed(futures), total=len(futures), desc="Triaging pages"
+            ):
+                idx = futures[future]
+                page_num, page_bytes = pages[idx]
+                full_analysis[idx] = (page_num, page_bytes, future.result())
 
-            questions = []
-            question_plan = self.merge_question_recommendations(group_info.page_analysis)
-            for questioninfo in question_plan:
-                try:
-                    question_cls, question_prompt = question_types_class[
-                        questioninfo.question_type
-                    ]
-                    num_questions = questioninfo.question_count
-                    if num_questions:
-                        questions += self.create_questions(
-                            prompt=question_prompt.format(num_questions),
-                            question_type=question_cls,
-                            page1=group_info.pages[0],
-                            page2=(
-                                group_info.pages[1]
-                                if len(group_info.pages) > 1
-                                else None
-                            ),
+        # ── Phase 2: Group consecutive / continuation pages ──────────────
+        grouped_pages = self._group_pages(full_analysis)
+
+        # ── Phase 3: Batch question generation + summaries ───────────────
+        question_types_class = {
+            "true_false": (TrueFalseQuestion, self.true_false_prompt),
+            "matching": (MatchingQuestion, self.matching_pairs_prompt),
+            "multiple_choice": (MultipleChoiceQuestion, self.multiple_choice_prompt),
+            "fill_blank": (FillInBlankQuestion, self.fill_in_blank_prompt),
+            "ordering": (OrderingQuestion, self.ordering_prompt),
+            "sorting": (SortingQuestion, self.sorting_prompt),
+            "free_recall": (FreeRecallQuestion, self.free_recall_prompt),
+        }
+
+        group_results: dict[int, dict] = defaultdict(
+            lambda: {"questions": [], "summary": ""}
+        )
+
+        with ThreadPoolExecutor(max_workers=self.batch_size) as pool:
+            futures: dict = {}
+
+            for g_idx, gi in enumerate(grouped_pages):
+                plan = self.merge_question_recommendations(gi.page_analysis)
+                page2 = gi.pages[1] if len(gi.pages) > 1 else None
+
+                # Submit one task per question type per group
+                for qi in plan:
+                    if qi.question_count and qi.question_type in question_types_class:
+                        q_cls, q_prompt = question_types_class[qi.question_type]
+                        future = pool.submit(
+                            self.create_questions,
+                            q_prompt.format(qi.question_count),
+                            q_cls, gi.pages[0], page2,
                         )
+                        futures[future] = ("question", g_idx)
+
+                # Submit summary generation alongside questions
+                future = pool.submit(
+                    self.prompt_structure_llm,
+                    self.summary_prompt, Summary, gi.pages[0], page2,
+                )
+                futures[future] = ("summary", g_idx)
+
+            for future in tqdm(
+                as_completed(futures), total=len(futures),
+                desc="Generating questions",
+            ):
+                task_type, g_idx = futures[future]
+                try:
+                    result = future.result()
+                    if task_type == "question":
+                        group_results[g_idx]["questions"].extend(result)
+                    else:
+                        group_results[g_idx]["summary"] = result.summary
                 except Exception as err:
                     print(err)
 
-            summary = self.prompt_structure_llm(
-                prompt=self.summary_prompt,
-                output_cls=Summary,
-                page1=group_info.pages[0],
-                page2=group_info.pages[1] if len(group_info.pages) > 1 else None,
-            ).summary
+        # ── Phase 4: Assemble lessons in page order ──────────────────────
+        img_dir = self.my_course_dir / "images"
+        img_dir.mkdir(exist_ok=True)
 
-            img_dir = self.my_course_dir / "images"
-            img_dir.mkdir(exist_ok=True)
+        for g_idx, gi in enumerate(grouped_pages):
+            questions = group_results[g_idx]["questions"]
+            summary = group_results[g_idx]["summary"]
 
-            img_paths = [(img_dir / f"page_{page_num}.png", page_bytes) for page_num, page_bytes in zip(group_info.page_nums, group_info.pages)]
+            img_paths = [
+                (img_dir / f"page_{pn}.png", pb)
+                for pn, pb in zip(gi.page_nums, gi.pages)
+            ]
             for img_path, img_bytes in img_paths:
                 img_path.write_bytes(img_bytes)
-            
+
             questions = self.scaffold_questions(questions)
             question_chunks = self.chunk_questions(questions)
 
-            for chunk_idx, chunk in enumerate(question_chunks):
+            for chunk in question_chunks:
                 chunk = self.scaffold_questions(chunk)
-
                 course.lessons.append(
                     Lesson(
                         id=str(uuid7()),
                         summary=summary,
                         questions=chunk,
                         pages=[str(t[0]) for t in img_paths],
-                        page_nums=group_info.page_nums,
+                        page_nums=gi.page_nums,
                     )
                 )
 
