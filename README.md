@@ -13,6 +13,7 @@ Built on the five pillars of the Duolingo Method: learn by doing, personalized l
 - **Adaptive difficulty** -- Tracks your ability and picks questions in your zone of proximal development
 - **Scaffolded learning** -- Questions progress from receptive (true/false) to productive (free recall) within each session
 - **Gamification** -- XP, streaks, levels, and LLM-generated effort-based praise
+- **Tutor chat** -- After any answer, type `/chat` to open a multi-turn conversation with the LLM about the question, with the source page images as context
 - **Review mode** -- Interleaves due questions across completed lessons, with mistakes weighted 2x
 - **Any LLM backend** -- Works with any OpenAI-compatible API endpoint
 
@@ -42,11 +43,18 @@ On first launch you'll be prompted to configure your LLM endpoint (base URL, API
 | `/settings` | View or change LLM settings                        |
 | `/help`     | List available commands                             |
 
+During a study session, after answering a question:
+
+| Command  | Description                                      |
+|----------|--------------------------------------------------|
+| `/chat`  | Open a multi-turn tutor chat about this question |
+| `/done`  | Exit tutor chat and return to the quiz           |
+
 ## How it works
 
 1. **Course generation** (`/create`): Renders each PDF page as an image, sends it to a vision-capable LLM to triage and summarize content, then generates questions with calibrated difficulty. The result is a read-only `course.json`.
 
-2. **Study sessions** (`/study`): Builds a session from due questions, filtered by adaptive difficulty and scaffolded from easy/receptive to hard/productive. After each answer you rate your confidence; the system updates your spaced repetition schedule and ability estimate accordingly.
+2. **Study sessions** (`/study`): Builds a session from due questions, filtered by adaptive difficulty and scaffolded from easy/receptive to hard/productive. After each answer you rate your confidence; the system updates your spaced repetition schedule and ability estimate accordingly. You can then type `/chat` to discuss the question with an LLM tutor that has the source page images as context.
 
 3. **Mistake resurfacing**: Incorrect answers resurface at the end of the session for a second attempt.
 

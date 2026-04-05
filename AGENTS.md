@@ -79,7 +79,18 @@ quizzer                     # Start the CLI (console script via pyproject.toml)
 /study                      # Study an existing course (shows in-progress first)
 /settings                   # View or change settings (LLM endpoint, API key, model)
 /help                       # List available commands
+
+# In-quiz commands (available after answering a question)
+/chat                       # Open a multi-turn tutor chat about the current question
+/done                       # Exit tutor chat and return to quiz
 ```
+
+## Testing
+
+- `tests/test_regressions.py` contains lightweight regression tests for quiz flow edge cases.
+- Run them with `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_regressions -v`.
+- The test module stubs external LLM/PDF dependencies so these checks can run without the full runtime stack installed.
+- Current coverage includes continued-page triage merging, praise fallback behavior, true/false input validation, and review-session sampling without duplicate questions.
 
 ## How spaced repetition works
 
@@ -92,8 +103,18 @@ SM-2 algorithm. Each question has a static `difficulty` (0–1, set by VLM at ge
 ## How lessons are served
 
 1. `build_session()`: get due questions → filter by difficulty → scaffold (receptive first, easy first)
-2. Main loop: present each question → collect answer + confidence → `process_answer()` updates SM2, ability, XP, lesson progress
+2. Main loop: present each question → collect answer + confidence → `process_answer()` updates SM2, ability, XP, lesson progress → offer `/chat` tutor
 3. Resurface mistakes at end of lesson (second attempt, quality=3 if correct)
 4. End-of-lesson praise (effort-based, LLM-generated)
 5. `update_lesson_statuses()`: linear unlock, ≥70% accuracy to complete
 6. Review mode: `build_review_session()` interleaves due questions across all completed lessons, mistakes weighted 2x
+
+## How tutor chat works
+
+After answering any question the user can type `/chat` to open a multi-turn conversation with the LLM. The session is scoped to the current question — context does not carry across questions.
+
+- **System prompt** includes: question details, the user's answer, correct/incorrect result, lesson summary, and behavioral rules (concise, encouraging, no new quiz questions).
+- **Page images** from the lesson are attached as image blocks in the first user message, giving the LLM visual context of the source material.
+- The LLM **auto-generates an opening explanation** via `TutorResponse` structured output, then the user can ask follow-up questions.
+- The session ends on `/done`, empty input, or after `MAX_TUTOR_TURNS` (5) exchanges.
+- Implemented via `tutor_chat()` and `prompt_continue_or_chat()` in `quiz_handler.py`. Uses `Settings.llm.as_structured_llm(TutorResponse)` (structured output, not free-form chat).

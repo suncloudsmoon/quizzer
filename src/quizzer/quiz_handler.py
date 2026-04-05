@@ -1,6 +1,11 @@
+import base64
 from pathlib import Path
 import random
 import string
+
+from llama_index.core import Settings
+from llama_index.core.llms import ChatMessage, ImageBlock, TextBlock
+from pydantic import BaseModel, Field
 
 from quizzer.quiz_creator import (
     Course, Lesson, Question, TYPE_ORDER,
@@ -339,6 +344,178 @@ def show_lesson_complete(praise: str, correct: int, total: int):
     print()
 
 
+# ── Tutor Chat ────────────────────────────────────────────────────────────────
+
+MAX_TUTOR_TURNS = 5
+
+
+class TutorResponse(BaseModel):
+    """Structured output for tutor chat responses."""
+    message: str = Field(description="The tutor's response to the student.")
+
+
+def format_question_for_tutor(question: Question) -> str:
+    """Format a question's details for the tutor system prompt."""
+    if isinstance(question, TrueFalseQuestion):
+        return (
+            f"Type: True/False\n"
+            f"Statement: {question.statement}\n"
+            f"Correct answer: {question.correct_answer}\n"
+            f"Explanation: {question.explanation}"
+        )
+    if isinstance(question, MultipleChoiceQuestion):
+        choices = [question.correct_answer] + list(question.distractors)
+        return (
+            f"Type: Multiple Choice\n"
+            f"Question: {question.question}\n"
+            f"Choices: {', '.join(choices)}\n"
+            f"Correct answer: {question.correct_answer}"
+        )
+    if isinstance(question, MatchingQuestion):
+        pairs_str = ", ".join(f"{a} -> {b}" for a, b in question.pairs)
+        return (
+            f"Type: Matching\n"
+            f"Instruction: {question.instruction}\n"
+            f"Correct pairs: {pairs_str}"
+        )
+    if isinstance(question, SortingQuestion):
+        cats = "; ".join(
+            f"{cat}: {', '.join(items)}" for cat, items in question.categories.items()
+        )
+        return (
+            f"Type: Sorting\n"
+            f"Instruction: {question.instruction}\n"
+            f"Correct categories: {cats}\n"
+            f"Explanation: {question.explanation}"
+        )
+    if isinstance(question, FillInBlankQuestion):
+        return (
+            f"Type: Fill in the Blank\n"
+            f"Sentence: {question.sentence_with_blank}\n"
+            f"Correct answer: {question.correct_answer}"
+        )
+    if isinstance(question, OrderingQuestion):
+        return (
+            f"Type: Ordering\n"
+            f"Instruction: {question.instruction}\n"
+            f"Correct order: {' -> '.join(question.items_in_correct_order)}\n"
+            f"Explanation: {question.explanation}"
+        )
+    if isinstance(question, FreeRecallQuestion):
+        return (
+            f"Type: Free Recall\n"
+            f"Question: {question.question}\n"
+            f"Ideal answer: {question.ideal_answer}\n"
+            f"Key concepts: {', '.join(question.key_concepts)}"
+        )
+    return ""
+
+
+def build_tutor_system_prompt(
+    question: Question,
+    user_answer: object,
+    was_correct: bool,
+    lesson_summary: str,
+) -> str:
+    """Build the system prompt for the tutor chat."""
+    result_str = "CORRECT" if was_correct else "INCORRECT"
+    return (
+        "You are a patient, encouraging tutor helping a student understand "
+        "quiz material. The source page image(s) are attached.\n\n"
+        "Rules:\n"
+        "- Keep responses concise (2-3 sentences unless the student asks for more detail)\n"
+        "- Stay focused on this question and the underlying concepts\n"
+        "- Do NOT generate new quiz questions\n"
+        "- Be encouraging regardless of whether they got it right or wrong\n"
+        "- If the student got it wrong, explain why the correct answer is right\n"
+        "- Reference the attached page image(s) as your primary source\n\n"
+        f"LESSON SUMMARY:\n{lesson_summary}\n\n"
+        f"QUESTION:\n{question.context}\n"
+        f"{format_question_for_tutor(question)}\n\n"
+        f"STUDENT'S ANSWER: {user_answer}\n"
+        f"RESULT: {result_str}\n\n"
+        "Start by briefly explaining the answer, then invite follow-up questions."
+    )
+
+
+def load_page_image_blocks(page_paths: list[str]) -> list[ImageBlock]:
+    """Load lesson page images as ImageBlocks for LLM context."""
+    blocks = []
+    for page_path in page_paths:
+        path = Path(page_path)
+        if path.exists():
+            b64 = base64.b64encode(path.read_bytes()).decode()
+            blocks.append(ImageBlock(url=f"data:image/png;base64,{b64}"))
+    return blocks
+
+
+def tutor_chat(
+    question: Question,
+    user_answer: object,
+    was_correct: bool,
+    lesson: Lesson,
+):
+    """Run a multi-turn tutor chat session scoped to the current question."""
+    print()
+    print("  ─── Tutor Chat (type /done to exit) ───")
+
+    system_prompt = build_tutor_system_prompt(
+        question, user_answer, was_correct, lesson.summary
+    )
+    image_blocks = load_page_image_blocks(lesson.pages)
+
+    history: list[ChatMessage] = [
+        ChatMessage(role="system", blocks=[TextBlock(text=system_prompt)]),
+        ChatMessage(
+            role="user",
+            blocks=[TextBlock(text="Please explain this answer.")] + image_blocks,
+        ),
+    ]
+
+    tutor_llm = Settings.llm.as_structured_llm(TutorResponse)
+
+    # Auto-generate opening explanation
+    response = tutor_llm.chat(messages=history)
+    assistant_text = response.raw.message
+    print(f"\n  Tutor: {assistant_text}")
+    history.append(ChatMessage(role="assistant", blocks=[TextBlock(text=assistant_text)]))
+
+    turn = 0
+    while turn < MAX_TUTOR_TURNS:
+        user_input = input("\n  You: ").strip()
+        if not user_input or user_input.lower() == "/done":
+            break
+
+        history.append(ChatMessage(role="user", blocks=[TextBlock(text=user_input)]))
+        response = tutor_llm.chat(messages=history)
+        assistant_text = response.raw.message
+        print(f"\n  Tutor: {assistant_text}")
+        history.append(ChatMessage(role="assistant", blocks=[TextBlock(text=assistant_text)]))
+        turn += 1
+
+    if turn >= MAX_TUTOR_TURNS:
+        print("\n  Tutor: Great discussion! Consider reviewing the source material")
+        print("  for even deeper understanding. Returning to quiz...")
+
+    print("  ─── Returning to quiz ───")
+
+
+def prompt_continue_or_chat(
+    question: Question,
+    user_answer: object,
+    was_correct: bool,
+    lesson: Lesson,
+):
+    """Prompt the user to continue or enter tutor chat mode."""
+    while True:
+        choice = input("\n  Press Enter to continue (or /chat to discuss with tutor): ").strip()
+        if not choice:
+            return
+        if choice.lower() == "/chat":
+            tutor_chat(question, user_answer, was_correct, lesson)
+            return
+
+
 # ── Core Logic ────────────────────────────────────────────────────────────────
 
 
@@ -424,7 +601,7 @@ def serve_course(course: Course, state: FullLearnerState):
                 )
                 show_feedback(result.feedback)
                 show_xp(result.xp_earned)
-                input("\n  Press Enter to continue...")
+                prompt_continue_or_chat(question, user_answer, was_correct, lesson)
 
                 if was_correct:
                     correct_count += 1
@@ -446,7 +623,7 @@ def serve_course(course: Course, state: FullLearnerState):
                     else:
                         sm2.update(1)
                     show_feedback(feedback_engine.generate(mquestion, was_correct, Confidence.UNSURE))
-                    input("\n  Press Enter to continue...")
+                    prompt_continue_or_chat(mquestion, user_answer, was_correct, lesson)
 
             # End of lesson (outside the mistakes loop)
             praise = feedback_engine.session_praise(correct_count, len(session))
@@ -475,7 +652,7 @@ def serve_course(course: Course, state: FullLearnerState):
                 )
                 show_feedback(result.feedback)
                 show_xp(result.xp_earned)
-                input("\n  Press Enter to continue...")
+                prompt_continue_or_chat(question, user_answer, was_correct, lesson)
                 if was_correct:
                     correct_count += 1
 
