@@ -457,6 +457,26 @@ class QuizCreator:
         base_encoding = base64.b64encode(page_bytes).decode()
         return f"data:image/png;base64,{base_encoding}"
 
+    def merge_question_recommendations(
+        self, analyses: list[PageAnalysis]
+    ) -> list[QuestionInfo]:
+        merged_counts: dict[str, int] = {}
+        order: list[str] = []
+
+        for analysis in analyses:
+            for question_info in analysis.suggested_question_types_and_count:
+                question_type = question_info.question_type
+                if question_type not in merged_counts:
+                    merged_counts[question_type] = 0
+                    order.append(question_type)
+                merged_counts[question_type] += question_info.question_count
+
+        return [
+            QuestionInfo(question_type=question_type, question_count=merged_counts[question_type])
+            for question_type in order
+            if merged_counts[question_type] > 0
+        ]
+
     def prompt_structure_llm(
         self,
         prompt: str,
@@ -556,8 +576,8 @@ class QuizCreator:
             }
 
             questions = []
-            page_analysis = group_info.page_analysis
-            for questioninfo in page_analysis[0].suggested_question_types_and_count:
+            question_plan = self.merge_question_recommendations(group_info.page_analysis)
+            for questioninfo in question_plan:
                 try:
                     question_cls, question_prompt = question_types_class[
                         questioninfo.question_type

@@ -81,8 +81,13 @@ def build_review_session(course: Course, state: FullLearnerState, max_questions:
     if len(candidates) <= max_questions:
         selected = [(lid, qi, q) for lid, qi, q, _ in candidates]
     else:
-        weights = [c[3] for c in candidates]
-        chosen = random.choices(candidates, weights=weights, k=max_questions)
+        remaining = list(candidates)
+        chosen = []
+        while remaining and len(chosen) < max_questions:
+            weights = [candidate[3] for candidate in remaining]
+            picked = random.choices(remaining, weights=weights, k=1)[0]
+            chosen.append(picked)
+            remaining.remove(picked)
         selected = [(lid, qi, q) for lid, qi, q, _ in chosen]
 
     random.shuffle(selected)
@@ -144,8 +149,15 @@ def present_question(question: Question, current: int = 0, total: int = 0) -> ob
 
     if isinstance(question, TrueFalseQuestion):
         print(f"  True or False: {question.statement}")
-        raw = input("  Your answer (t/f): ").strip().lower()
-        return raw in ("t", "true", "yes", "1")
+        true_answers = {"t", "true", "yes", "y", "1"}
+        false_answers = {"f", "false", "no", "n", "0"}
+        while True:
+            raw = input("  Your answer (t/f): ").strip().lower()
+            if raw in true_answers:
+                return True
+            if raw in false_answers:
+                return False
+            print("  Please enter t/true or f/false.")
 
     if isinstance(question, MultipleChoiceQuestion):
         print(f"  {question.question}")

@@ -251,11 +251,24 @@ class FeedbackEngine(BaseModel):
             hint=getattr(question, "hint", ""),
             quality=quality,
         )
-    
+
+    def _fallback_session_praise(self, correct_count: int, total: int) -> str:
+        if total == 0:
+            return "Every attempt strengthens your understanding. You've got this."
+
+        ratio = correct_count / total
+        if ratio >= 0.9:
+            return "You stayed focused, learned from each prompt, and finished this session strong."
+        if ratio >= 0.7:
+            return "You kept steady momentum through this session, and that kind of practice really adds up."
+        if ratio >= 0.4:
+            return "You kept showing up for the hard parts, and that effort is exactly how understanding grows."
+        return "You stuck with challenging material today, and every honest attempt is building the foundation."
+
     def session_praise(self, correct_count: int, total: int) -> str:
         if total == 0:
             return "Every attempt strengthens your understanding. You've got this."
-        
+
         ratio = correct_count / total
 
         prompt = dedent(f"""\
@@ -264,8 +277,13 @@ class FeedbackEngine(BaseModel):
             Write a single sentence of effort-based encouragement
             (praise the work, not the talent). Be warm and specific 
             to their score. Just the sentence, nothing else.""")
-        sentence = Settings.llm.as_structured_llm(SessionPraise).complete(prompt).raw.sentence
-        return sentence
+        try:
+            sentence = Settings.llm.as_structured_llm(SessionPraise).complete(prompt).raw.sentence
+            if sentence:
+                return sentence
+        except Exception:
+            pass
+        return self._fallback_session_praise(correct_count, total)
 
 
 class LessonProgress(BaseModel):
