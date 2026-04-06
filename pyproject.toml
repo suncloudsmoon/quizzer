@@ -4,10 +4,34 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quizzer-ai"
-version = "0.1.0"
+version = "0.1.1"
 description = "A Duolingo-style quiz system that generates interactive courses from PDFs"
+readme = "README.md"
 requires-python = ">=3.14"
+authors = [
+    { name = "suncloudsmoon" },
+]
 license = "MIT"
+keywords = [
+    "adaptive-learning",
+    "cli",
+    "education",
+    "llm",
+    "pdf",
+    "quiz",
+    "spaced-repetition",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Education",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Education",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "pydantic",
     "llama-index-core",
@@ -16,6 +40,11 @@ dependencies = [
     "tqdm",
     "platformdirs",
 ]
+
+[project.urls]
+Homepage = "https://github.com/suncloudsmoon/quizzer"
+Repository = "https://github.com/suncloudsmoon/quizzer"
+Issues = "https://github.com/suncloudsmoon/quizzer/issues"
 
 [project.scripts]
 quizzer = "quizzer.app:main"

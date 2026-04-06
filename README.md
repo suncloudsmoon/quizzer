@@ -1,10 +1,20 @@
 # Quizzer
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![PyPI version](https://img.shields.io/pypi/v/quizzer-ai.svg)](https://pypi.org/project/quizzer-ai/)
+[![Python 3.14+](https://img.shields.io/badge/python-3.14%2B-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 
-A Duolingo-style quiz system that generates interactive courses from PDFs and serves them with spaced repetition, adaptive difficulty, and gamification.
+Quizzer turns PDFs into interactive, Duolingo-style courses you can study from the terminal.
+
+It combines PDF ingestion, question generation, spaced repetition, adaptive difficulty, and lightweight gamification so a static document becomes something you can actually practice.
 
 Built on the five pillars of the Duolingo Method: learn by doing, personalized learning, focus on what matters, stay motivated, feel the delight.
+
+- Generate full courses from textbooks, manuals, lecture notes, or handouts
+- Study with seven question types, from easy recognition to free recall
+- Revisit the right material at the right time with SM-2 scheduling
+- Chat with an in-context tutor after each question
+- Keep momentum with XP, streaks, and lesson unlocking
 
 ## Features
 
@@ -24,7 +34,17 @@ Built on the five pillars of the Duolingo Method: learn by doing, personalized l
 
 ## Installation
 
+Install from PyPI:
+
 ```bash
+pip install quizzer-ai
+```
+
+Install from source:
+
+```bash
+git clone https://github.com/suncloudsmoon/quizzer.git
+cd quizzer
 pip install .
 ```
 
@@ -34,7 +54,7 @@ pip install .
 quizzer
 ```
 
-On first launch you'll be prompted to configure your LLM endpoint (base URL, API key, model name). Then use the in-app commands:
+On first launch, Quizzer prompts you for an OpenAI-compatible endpoint, API key, and model name. After that, these commands drive the flow:
 
 | Command     | Description                                        |
 |-------------|----------------------------------------------------|
@@ -61,6 +81,16 @@ During a study session, after answering a question:
 4. **Lesson progression**: Lessons unlock linearly. Achieving 70%+ accuracy completes a lesson and unlocks the next.
 
 5. **Review**: Once multiple lessons are complete, review mode interleaves due questions across all of them.
+
+## Why it feels different
+
+Most PDF study tools stop at summarization. Quizzer is built around active recall instead:
+
+- It asks you to answer, not just read
+- It adapts question difficulty to your current ability
+- It brings mistakes back before they disappear from memory
+- It keeps each lesson moving from recognition toward recall
+- It lets you open a tutor chat exactly when confusion happens
 
 ## Example setup
 
