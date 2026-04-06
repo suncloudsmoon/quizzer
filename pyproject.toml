@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quizzer-ai"
-version = "0.1.1"
+version = "0.1.2"
 description = "A Duolingo-style quiz system that generates interactive courses from PDFs"
 readme = "README.md"
 requires-python = ">=3.14"
@@ -12,6 +12,7 @@ authors = [
     { name = "suncloudsmoon" },
 ]
 license = "MIT"
+license-files = ["LICENSE"]
 keywords = [
     "adaptive-learning",
     "cli",
@@ -25,7 +26,6 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Education",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.14",
