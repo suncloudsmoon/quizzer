@@ -3,7 +3,7 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "quizzer"
+name = "quizzer-ai"
 version = "0.1.0"
 description = "A Duolingo-style quiz system that generates interactive courses from PDFs"
 requires-python = ">=3.14"
