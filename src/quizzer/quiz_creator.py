@@ -148,7 +148,9 @@ class FillInBlankQuestion(BaseModel, frozen=True):
         "without any source document."
     )
     sentence_with_blank: str = Field(
-        description="The sentence with '___' marking the blank. e.g. 'The process of ___ converts the sunlight into energy.'"
+        description="The sentence with the literal placeholder '___' where the missing word goes. "
+        "MUST contain '___'. Never put the answer word here. "
+        "e.g. 'The process of ___ converts sunlight into energy.'"
     )
     correct_answer: str = Field(
         description="The word or short phrase that fills the blank"
@@ -423,7 +425,8 @@ class QuizCreator:
 
             ## Requirements
             1. Write a **context**: a self-contained teaching nugget. No references to source material.
-            2. Write a sentence capturing a key fact, with exactly **one important word** replaced by '___'.
+            2. Write a sentence capturing a key fact, with exactly **one important word** replaced by the literal \
+            three-underscore placeholder `___`. The `sentence_with_blank` field **MUST** contain `___` — never write the answer word in it.
             3. The blank should target a **core concept**, not a trivial word (articles, prepositions).
             4. Provide **1-2 alternative acceptable answers** (synonyms, common abbreviations).
             5. Write a **hint** that nudges without revealing the answer.
@@ -431,8 +434,11 @@ class QuizCreator:
 
             ## Example
             - Context: "The mitochondria is responsible for producing ATP through cellular respiration."
-            - Sentence: "The ___ is often called the powerhouse of the cell."
-            - Correct answer: "mitochondria" | Alternatives: ["mitochondrion"]
+            - sentence_with_blank: "The ___ is often called the powerhouse of the cell."   ← note the `___`
+            - correct_answer: "mitochondria" | accept_alternatives: ["mitochondrion"]
+
+            ## Common mistake — do NOT do this
+            - sentence_with_blank: "The mitochondria is often called the powerhouse of the cell."  ← WRONG, missing `___`
             """
         ).format(role=self._role)
 

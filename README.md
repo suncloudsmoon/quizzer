@@ -62,6 +62,29 @@ During a study session, after answering a question:
 
 5. **Review**: Once multiple lessons are complete, review mode interleaves due questions across all of them.
 
+## Example setup
+
+This project has been tested with [LM Studio](https://lmstudio.ai/) using the `lmstudio-community/ministral-3-8b-reasoning-2512` model for question generation. Note that course generation can take a long time depending on your hardware -- for a long book (~1000 pages), expect 12 hours or more.
+
+## Data storage
+
+Quizzer uses [platformdirs](https://github.com/platformdirs/platformdirs) to store files in OS-standard locations:
+
+| What | Path |
+|------|------|
+| Config | `<config_dir>/quizzer/config.json` |
+| Courses | `<data_dir>/quizzer/courses/<course-id>/course.json` |
+| Page images | `<data_dir>/quizzer/courses/<course-id>/images/` |
+| Learning progress | `<data_dir>/quizzer/progress/<course-id>.json` |
+
+Typical platform directories:
+
+| Platform | Config dir | Data dir |
+|----------|-----------|----------|
+| macOS | `~/Library/Application Support/quizzer` | `~/Library/Application Support/quizzer` |
+| Linux | `~/.config/quizzer` | `~/.local/share/quizzer` |
+| Windows | `C:\Users\<user>\AppData\Local\suncloudsmoon\quizzer` | `C:\Users\<user>\AppData\Local\suncloudsmoon\quizzer` |
+
 ## Project structure
 
 ```
